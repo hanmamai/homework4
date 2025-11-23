@@ -1,83 +1,88 @@
 package com.example.service;
 
-import com.example.dao.UserDao;
-import com.example.dao.UserDaoImpl;
+import com.example.dto.UserRequest;
+import com.example.dto.UserResponse;
 import com.example.entity.User;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import com.example.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Optional;
+import java.util.stream.Collectors;
 
+@Service
+@Transactional
 public class UserService {
 
-    private static final Logger logger = LogManager.getLogger(UserService.class);
-    private final UserDao userDao;
+    private final UserRepository userRepository;
 
-    public UserService(UserDao userDao) {
-        this.userDao = userDao;
+    @Autowired
+    public UserService(UserRepository userRepository) {
+        this.userRepository = userRepository;
     }
 
-    public UserService() {
-        this.userDao = new UserDaoImpl();
-    }
-
-    public User createUser(String name, String email, Integer age) {
-        logger.info("Creating new user: {}, {}, {}", name, email, age);
-
+    public UserResponse createUser(UserRequest userRequest) {
         // Проверка уникальности email
-        Optional<User> existingUser = userDao.findByEmail(email);
-        if (existingUser.isPresent()) {
-            throw new IllegalArgumentException("User with email " + email + " already exists");
+        if (userRepository.existsByEmail(userRequest.getEmail())) {
+            throw new IllegalArgumentException("User with email " + userRequest.getEmail() + " already exists");
         }
 
-        User user = new User(name, email, age);
-        return userDao.save(user);
+        User user = new User(userRequest.getName(), userRequest.getEmail(), userRequest.getAge());
+        User savedUser = userRepository.save(user);
+
+        return convertToResponse(savedUser);
     }
 
-    public Optional<User> getUserById(Long id) {
-        logger.info("Retrieving user by id: {}", id);
-        return userDao.findById(id);
+    @Transactional(readOnly = true)
+    public List<UserResponse> getAllUsers() {
+        return userRepository.findAll()
+                .stream()
+                .map(this::convertToResponse)
+                .collect(Collectors.toList());
     }
 
-    public List<User> getAllUsers() {
-        logger.info("Retrieving all users");
-        return userDao.findAll();
+    @Transactional(readOnly = true)
+    public UserResponse getUserById(Long id) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("User not found with id: " + id));
+
+        return convertToResponse(user);
     }
 
-    public User updateUser(Long id, String name, String email, Integer age) {
-        logger.info("Updating user with id: {}", id);
-
-        User user = userDao.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("User with id " + id + " not found"));
+    public UserResponse updateUser(Long id, UserRequest userRequest) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("User not found with id: " + id));
 
         // Проверка уникальности email для других пользователей
-        if (email != null && !email.equals(user.getEmail())) {
-            Optional<User> existingUser = userDao.findByEmail(email);
-            if (existingUser.isPresent() && !existingUser.get().getId().equals(id)) {
-                throw new IllegalArgumentException("User with email " + email + " already exists");
-            }
+        if (!user.getEmail().equals(userRequest.getEmail()) &&
+                userRepository.existsByEmailAndIdNot(userRequest.getEmail(), id)) {
+            throw new IllegalArgumentException("User with email " + userRequest.getEmail() + " already exists");
         }
 
-        if (name != null) user.setName(name);
-        if (email != null) user.setEmail(email);
-        if (age != null) user.setAge(age);
+        user.setName(userRequest.getName());
+        user.setEmail(userRequest.getEmail());
+        user.setAge(userRequest.getAge());
 
-        return userDao.update(user);
+        User updatedUser = userRepository.save(user);
+        return convertToResponse(updatedUser);
     }
 
     public void deleteUser(Long id) {
-        logger.info("Deleting user with id: {}", id);
-        userDao.delete(id);
+        if (!userRepository.existsById(id)) {
+            throw new IllegalArgumentException("User not found with id: " + id);
+        }
+
+        userRepository.deleteById(id);
     }
 
-    public List<User> findUsersByName(String name) {
-        logger.info("Searching users by name: {}", name);
-        return userDao.findByName(name);
-    }
-
-    public Optional<User> findUserByEmail(String email) {
-        logger.info("Searching user by email: {}", email);
-        return userDao.findByEmail(email);
+    private UserResponse convertToResponse(User user) {
+        return new UserResponse(
+                user.getId(),
+                user.getName(),
+                user.getEmail(),
+                user.getAge(),
+                user.getCreatedAt()
+        );
     }
 }
